@@ -1,0 +1,4 @@
+# バックアップJSON(読書記録そのもの)は公開リポジトリに入れない
+books-backup-*.json
+*-backup*.json
+senryu-data.json

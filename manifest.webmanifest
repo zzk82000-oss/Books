@@ -1,0 +1,15 @@
+{
+  "name": "読書の記録",
+  "short_name": "読書",
+  "description": "読みたい本と、読んだ本をためておく場所",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#E8E6DB",
+  "theme_color": "#2F5D50",
+  "lang": "ja",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
