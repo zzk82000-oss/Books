@@ -277,7 +277,7 @@ function startSync(user){
   userId = user.uid;
   col = collection(db, 'users', userId, 'books');
   $('whoami').textContent = user.email || '';
-  unsub = onSnapshot(col, snap=>{
+  unsub = onSnapshot(col, { includeMetadataChanges:true }, snap=>{
     const next = {};
     snap.docs.forEach(d=>{
       const items = (d.data() && d.data().items) || [];
