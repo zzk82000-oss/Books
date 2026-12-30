@@ -12,25 +12,36 @@
 - データ: Firestore。Firebase SDKはCDN(gstatic)から直接読み込む(npmは使わない)
 - PWA: `manifest.webmanifest`・`sw.js`・`icon-192.png`・`icon-512.png`。変更が反映されないときは `sw.js` の `CACHE`(`books-shell-vN`)の数字を上げる
 - 使う端末: PC(ブラウザ)とAndroidスマホ(Chromeからホーム画面に追加したもの)
+- `lib/zxing.min.js` : バーコード読み取りライブラリ(@zxing/library 0.21.3, Apache-2.0)。出典は `lib/NOTICE.txt`、ライセンスは `lib/LICENSE-zxing.txt`。内容は変えない。必要なときだけ読み込む。`sw.js` が保存済みを優先して使う
 - `.gitignore` : バックアップJSONを除外するための設定
 
 ## データの持ち方
 
 - 保存先: Firestoreの `users/{uid}/books/{cid}` (cid は `b001`, `b002` ...)。川柳の `users/{uid}/chunks` とは別の場所
 - 1ドキュメント = `{ items: [本, ...] }`。1つあたり最大100冊(`BOOK_CHUNK_MAX`)。いっぱいになったら次を作る
-- 本のフィールド: `id`, `title`, `author`(任意), `status`(`want`読みたい / `reading`読んでいる / `done`読了), `isbn`(任意・13桁), `date`(登録日 YYYY-MM-DD), `doneDate`(任意・読了日。読了のときだけ), `note`(任意), `ts`(追加した瞬間のミリ秒。編集しても変えない)
+- 本のフィールド: `id`, `title`, `author`(任意), `status`(`want`読みたい / `reading`読んでいる / `done`読了), `isbn`(任意・13桁), `date`(登録日 YYYY-MM-DD), `doneDate`(任意・読了日。読了のときだけ), `note`(任意), `cover`(任意・自動で見つかった表紙の画像URL。https のみ), `photo`(任意・`true`。自分で撮った表紙の写真がある印), `ts`(追加した瞬間のミリ秒。編集しても変えない)
 - Firestoreにundefinedは送れないので、未設定の項目は項目ごと外す(`cleanBook`)
 - セキュリティルールは川柳ストックと共通で `users/{userId}/**`(本人だけが読み書きできる)。変更不要
 - 重要: 読み込みが完了する前(`ready` が false)に追加・編集を許すと、既存のチャンクを上書きして本を失う恐れがある。`ready`(サーバーで確定したスナップショットか、データが入っているキャッシュ)の判定を弱めないこと
-- バックアップ(JSON)は `{version:1, books:[…]}`(本の配列だけでも読める)。同じ `id` は重複して入れない
+- 自分で撮った表紙の写真: Firestoreの `users/{uid}/covers/{本のid}`(`{img:'data:image/jpeg;base64,…'}`)。約240pxの小さなJPEG(十数KB・上限約45,000文字)にして保存する。本のドキュメントには画像を入れない(1ドキュメント1MBの上限と、読み込みの重さを避けるため)。読み取りは「写真を登録した本の冊数」だけ増える。読み込みに失敗しても、本の追加・編集には影響させない。本を削除したら、写真も削除する
+- 表紙の表示: 写真 → `cover` のURL → 書名の頭文字の仮の表紙、の順。URLの画像が読めなければ、仮の表紙に戻る。外部の画像は `referrerpolicy="no-referrer"` で読む
+- バックアップ(JSON)は `{version:2, books:[…], covers:{本のid:画像データ}}`(`covers` は写真のある本だけ)。古い形式(`version:1`、本の配列だけ)も読める。同じ `id` は重複して入れない。画像データは `data:image/jpeg;base64,` で始まるものだけ受け付ける
 - 設定(表示モード)は、この端末の `localStorage`(キー `books-settings`)にだけ保存。データ本体は入れない
 
 ## ISBNの自動入力
 
 - 利用者が「検索」を押したときだけ通信する(勝手には通信しない)。1回の検索で、通常1回、見つからなければもう1回
 - 取得元(無料・登録不要・CORS可): ①openBD(`api.openbd.jp`) → ②国立国会図書館サーチ(SRU `ndlsearch.ndl.go.jp/api/sru`)。通信を増やす・取得元を足す変更は先に相談する
+- 表紙は、openBDに表紙のURLがあればそれを使い、なければ Open Library(`covers.openlibrary.org`)を1回だけ試す(実際に読み込めたときだけ採用)。見つからなければ、利用者が写真を登録できる。試した日本の本7冊のうち、表紙が見つかるのは約2割だった
 - 入力済みの書名・著者は上書きしない。ISBN-10は13桁に直し、チェックデジットが違えば通信しない
 - 有料のAI等を足すときは、利用者が明示的に選ぶ方式にする。APIキーは、公開のクライアントにもリポジトリにも置かない
+
+## バーコードの読み取り(ISBN)
+
+- 「カメラで読む」(`getUserMedia`)と「写真から読む」(画像ファイル)の2つ。画像は端末の中だけで処理し、外には送らない(通信は、読み取ったあとのISBN検索だけ)
+- Chrome(Android)は、もともとの機能 `BarcodeDetector` で読む。使えない端末では `lib/zxing.min.js` を読み込んで使う
+- 裏表紙のバーコードは2段ある。上段(978か979で始まる13桁)だけをISBNとして採用し、下段(192…)は使わない。チェックデジットが合わないものも採用しない
+- 数字の文字認識(OCR)は、部品が大きい(数十MB)ため入れていない。入れるときは先に相談する
 
 ## 作業のルール
 

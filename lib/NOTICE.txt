@@ -1,0 +1,2 @@
+zxing.min.js : @zxing/library 0.21.3 (https://github.com/zxing-js/library) のUMD版(umd/index.min.js)。ライセンス: Apache License 2.0(lib/LICENSE-zxing.txt)。
+本のバーコード(ISBN)を、写真やカメラの映像から読み取るために使う。内容は変えない。

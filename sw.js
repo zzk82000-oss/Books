@@ -1,5 +1,5 @@
 // 最小のサービスワーカー: 自分のサイトのファイルだけを対象に、ネットがあれば最新を取得し、無いときだけ保存済みを使う
-const CACHE = 'books-shell-v1';
+const CACHE = 'books-shell-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));
@@ -12,6 +12,14 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // バーコード読み取りの部品(約340KB)は、中身が変わらないので、保存済みを優先する
+  if (/\/lib\//.test(url.pathname)) {
+    e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
+      return res;
+    })));
+    return;
+  }
   e.respondWith(
     fetch(e.request).then(res => {
       const copy = res.clone();
