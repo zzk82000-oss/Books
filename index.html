@@ -64,6 +64,7 @@
   .card h3{font-family:'Shippori Mincho','Hiragino Mincho ProN','Yu Mincho',serif;font-size:18px;line-height:1.45;margin:0 64px 2px 0;overflow-wrap:anywhere;}
   .card .au{font-size:13px;color:var(--ink-soft);margin:0 0 6px;overflow-wrap:anywhere;}
   .card .meta{font-size:11px;color:var(--ink-soft);}
+  .card .meta b{color:var(--ink);font-weight:500;}
   .card .note{font-size:13px;margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
   .card{display:flex;gap:12px;}
   .cover{flex:none;width:52px;height:74px;border-radius:3px;overflow:hidden;background:var(--track);box-shadow:0 1px 3px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;color:#fff;font-family:'Shippori Mincho','Hiragino Mincho ProN','Yu Mincho',serif;font-weight:700;font-size:22px;}
@@ -86,6 +87,17 @@
   .foot a{color:var(--green-ink);cursor:pointer;text-decoration:underline;}
   .setrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
   .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);font-size:13px;padding:9px 16px;border-radius:20px;z-index:20;display:none;max-width:90vw;}
+  .rd{border:.5px solid var(--paper-edge);border-radius:8px;padding:10px 12px;margin-top:8px;background:var(--field);}
+  .rd .rdh{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;}
+  .rd .rdh .spacer{flex:1;}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;min-height:4px;}
+  .chip{display:inline-flex;align-items:center;gap:2px;font-size:12px;background:var(--track);border-radius:14px;padding:3px 4px 3px 10px;}
+  .chip button{border:none;background:none;color:var(--ink-soft);cursor:pointer;font-size:14px;line-height:1;padding:2px 6px;font-family:inherit;}
+  .rd .row{margin-top:6px;}
+  .rd input[type=date]{padding:7px 10px;font-size:14px;}
+  .rd .dl{font-size:12px;color:var(--ink-soft);white-space:nowrap;}
+  .todaybtn{margin-top:10px;border:.5px solid var(--green);background:none;color:var(--green-ink);font-size:13px;padding:5px 12px;border-radius:16px;cursor:pointer;font-family:inherit;}
+  .todaybtn.on{background:var(--green);color:var(--btn-text);}
   .ccover{display:flex;gap:12px;align-items:center;margin-top:4px;}
   .ccover .cover{width:60px;height:86px;}
   .ccover .btns{display:flex;flex-direction:column;gap:6px;align-items:flex-start;}
@@ -173,10 +185,9 @@
       <button class="pill" data-status="reading" type="button">読んでいる</button>
       <button class="pill" data-status="done" type="button">読了</button>
     </div>
-    <div id="doneWrap" style="display:none;">
-      <label for="doneInput">読了日</label>
-      <input class="field" id="doneInput" type="date">
-    </div>
+    <label>読んだ記録(読んだ日を、1日ずつ記録できます)</label>
+    <div id="readsArea"></div>
+    <div class="row" style="margin-top:8px;"><button class="ghostbtn sm" id="reReadBtn" type="button" style="display:none;">🔁 もう一度読む(再読)</button></div>
     <label for="dateInput">登録日</label>
     <input class="field" id="dateInput" type="date">
     <div class="regtime" id="regTime"></div>
@@ -237,7 +248,8 @@ try{
    1ドキュメント = { items: [本, ...] }、1つあたり最大 BOOK_CHUNK_MAX 冊
    表紙: cover(任意・自動で見つかった表紙のURL)、photo(任意・true。自分で撮った写真がある印。写真そのものは別の場所 users/{uid}/covers/{id} に {img:'data:image/jpeg…'})
    本の項目: id, title, author(任意), status(want/reading/done), isbn(任意), date(登録日 YYYY-MM-DD),
-             doneDate(任意・読了日。読了のときだけ), note(任意), ts(追加した瞬間のミリ秒。編集しても変えない)
+             reads(任意・読んだ記録の配列。1回の読書 = { days:[読んだ日 YYYY-MM-DD, ...(1日ずつ)], done:読了日(読み終えたときだけ) }。再読のたびに1つ増える),
+             doneDate(任意・最新の読了日。読了のときだけ。古い本はこれだけで、reads が無い), note(任意), ts(追加した瞬間のミリ秒。編集しても変えない)
    Firestore に undefined は送れないので、未設定の項目は外す */
 const STATUS_LABEL = {want:'読みたい', reading:'読んでいる', done:'読了'};
 const BOOK_CHUNK_MAX = 100;
@@ -284,11 +296,41 @@ function persist(cids){
     setDoc(doc(col, cid), {items}).catch(err=>{ console.error(err); toast('保存に失敗しました。通信状況を確認してください'); });
   });
 }
+/* ---------- 読んだ記録 ----------
+   reads: [{days:['2027-01-03','2027-01-05'], done:'2027-01-09'}, {days:[...]}]  (1つ = 1回の読書。最後のものが最新)
+   reads が無い古い本は、doneDate だけを「1回目の読了日」として扱う(データは書き換えない) */
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function normReads(reads){
+  if(!Array.isArray(reads)) return [];
+  const out = [];
+  reads.slice(0,50).forEach(r=>{
+    if(!r || typeof r!=='object') return;
+    const days = [...new Set((Array.isArray(r.days)?r.days:[]).filter(d=>typeof d==='string' && DATE_RE.test(d)))].sort().slice(0,400);
+    const one = { days };
+    if(typeof r.done==='string' && DATE_RE.test(r.done)) one.done = r.done;
+    if(days.length || one.done) out.push(one);
+  });
+  return out;
+}
+function readsOf(b){   // 表示・編集用。古い本は、読了日だけの1回目として返す
+  const r = normReads(b.reads);
+  if(r.length) return r;
+  if(b.status==='done' && b.doneDate) return [{days:[], done:b.doneDate}];
+  return [];
+}
+function doneDatesOf(b){   // 読み終えた日(再読は、その回数分)
+  const r = readsOf(b); return r.filter(x=>x.done).map(x=>x.done);
+}
+function fmtMD(d){ const p=d.split('-'); return parseInt(p[1],10)+'/'+parseInt(p[2],10); }
+const WD = ['日','月','火','水','木','金','土'];
+function fmtDay(d){ const dt=new Date(d+'T00:00:00'); return fmtMD(d)+'('+WD[dt.getDay()]+')'; }
 // 本を整える。未設定の項目は外す(undefined を送らない)
 function cleanBook(b){
   const o = { id:b.id, title:b.title, status:b.status, date:b.date, ts:b.ts };
   if(b.author) o.author = b.author;
   if(b.isbn) o.isbn = b.isbn;
+  const reads = normReads(b.reads);
+  if(reads.length) o.reads = reads;
   if(b.status==='done' && b.doneDate) o.doneDate = b.doneDate;
   if(b.note) o.note = b.note;
   if(typeof b.cover==='string' && /^https:\/\//.test(b.cover)) o.cover = b.cover;
@@ -391,13 +433,21 @@ function render(){
   renderFilters();
   $('sortBtn').textContent = sortOldFirst ? '古い順' : '新しい順';
   const year = String(new Date().getFullYear());
-  const doneThisYear = books.filter(b=>b.status==='done' && (b.doneDate||'').startsWith(year)).length;
-  $('stat').textContent = books.length ? (year+'年の読了: '+doneThisYear+'冊') : '';
+  let doneThisYear = 0, reread = 0;   // 読み終えた回数で数える(再読も1冊と数える)
+  books.forEach(b=>{ readsOf(b).forEach((r,i)=>{ if(r.done && r.done.startsWith(year)){ doneThisYear++; if(i>0) reread++; } }); });
+  $('stat').textContent = books.length ? (year+'年の読了: '+doneThisYear+'冊'+(reread?'(再読'+reread+'冊を含む)':'')) : '';
   const list = filtered();
   $('list').innerHTML = list.map(b=>{
     const meta = [];
-    if(b.status==='done' && b.doneDate) meta.push('読了 '+fmtDate(b.doneDate));
+    const rs = readsOf(b), last = rs[rs.length-1];
+    if(b.status==='done' && last && last.done) meta.push('読了 '+fmtDate(last.done));
+    else if(b.status==='reading' && last && last.days.length) meta.push('読み始め '+fmtMD(last.days[0]));
     else if(b.date) meta.push('登録 '+fmtDate(b.date));
+    if(b.status==='reading' && last && !last.done && last.days.length) meta.push(last.days.length+'日読んだ');
+    else if(b.status==='done' && last && last.days.length>1) meta.push(last.days.length+'日かけて読んだ');
+    if(rs.filter(r=>r.done).length>1) meta.push(rs.filter(r=>r.done).length+'回読んだ');
+    else if(b.status==='reading' && rs.some(r=>r.done)) meta.push(rs.length+'回目');
+    const todayOn = b.status==='reading' && last && !last.done && last.days.includes(todayLocal());
     return '<div class="card" data-id="'+escapeHtml(b.id)+'">'+
       '<span class="stamp st-'+escapeHtml(b.status)+'">'+escapeHtml(STATUS_LABEL[b.status]||'')+'</span>'+
       coverHtml(b, covers[b.id] || b.cover)+
@@ -405,11 +455,13 @@ function render(){
       '<h3>'+escapeHtml(b.title||'')+'</h3>'+
       (b.author?'<p class="au">'+escapeHtml(b.author)+'</p>':'')+
       '<div class="meta">'+escapeHtml(meta.join(' ・ '))+'</div>'+
+      (b.status==='reading'?'<button class="todaybtn'+(todayOn?' on':'')+'" data-today="'+escapeHtml(b.id)+'">'+(todayOn?'✓ 今日読んだ':'今日読んだ')+'</button>':'')+
       (b.note?'<div class="note">'+escapeHtml(b.note)+'</div>':'')+
       '</div>'+
     '</div>';
   }).join('');
   $('list').querySelectorAll('.card').forEach(c=>{ c.onclick=()=>openComposer(c.dataset.id); });
+  $('list').querySelectorAll('.todaybtn').forEach(btn=>{ btn.onclick=e=>{ e.stopPropagation(); toggleToday(btn.dataset.today); }; });
   $('list').querySelectorAll('.cover img').forEach(im=>{   // 表紙が読めなかったら、仮の表紙に戻す
     im.onerror = ()=>{ const p = im.parentNode; p.style.background = p.dataset.bg; p.textContent = p.dataset.ph; };
   });
@@ -421,11 +473,64 @@ function render(){
 }
 
 /* ---------- 入力画面 ---------- */
+let composerReads = [];
 function setComposerStatus(s){
   composerStatus = s;
   $('statusToggle').querySelectorAll('.pill').forEach(p=>p.classList.toggle('active', p.dataset.status===s));
-  $('doneWrap').style.display = s==='done' ? '' : 'none';
-  if(s==='done' && !$('doneInput').value) $('doneInput').value = todayLocal();
+  const last = composerReads[composerReads.length-1];
+  if(s==='done'){
+    if(!last) composerReads.push({days:[], done:todayLocal()});
+    else if(!last.done) last.done = todayLocal();
+  } else if(last && last.done){ delete last.done; }   // 読了を取り消す(再読を始めるときは「もう一度読む」を使う)
+  renderReads();
+}
+function renderReads(){
+  const area = $('readsArea'); area.innerHTML = '';
+  const n = composerReads.length;
+  if(!n){
+    const p=document.createElement('div'); p.className='msg'; p.textContent='まだ記録はありません'; area.appendChild(p);
+    const st=document.createElement('button'); st.type='button'; st.className='ghostbtn sm'; st.textContent='＋ 読んだ日を記録する';
+    st.onclick=()=>{ composerReads.push({days:[]}); renderReads(); };
+    area.appendChild(st);
+  }
+  composerReads.forEach((r,i)=>{
+    const isLast = i===n-1;
+    const box = document.createElement('div'); box.className = 'rd';
+    const h = document.createElement('div'); h.className = 'rdh';
+    h.innerHTML = '<span>'+(i+1)+'回目</span><span class="spacer"></span>';
+    const del = document.createElement('button'); del.className = 'danger'; del.type = 'button'; del.style.padding = '0'; del.textContent = 'この記録を削除';
+    del.onclick = ()=>{ if(confirm((i+1)+'回目の記録を削除しますか?')){ composerReads.splice(i,1); if(composerStatus==='done' && !composerReads.length) composerStatus='reading'; setComposerStatus(composerStatus); } };
+    h.appendChild(del); box.appendChild(h);
+    const chips = document.createElement('div'); chips.className = 'chips';
+    r.days.forEach(d=>{
+      const c = document.createElement('span'); c.className = 'chip'; c.appendChild(document.createTextNode(fmtDay(d)));
+      const x = document.createElement('button'); x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', fmtDay(d)+'を外す');
+      x.onclick = ()=>{ r.days = r.days.filter(y=>y!==d); renderReads(); };
+      c.appendChild(x); chips.appendChild(c);
+    });
+    box.appendChild(chips);
+    const row = document.createElement('div'); row.className = 'row';
+    const di = document.createElement('input'); di.type = 'date'; di.className = 'field'; di.value = todayLocal();
+    const add = document.createElement('button'); add.type = 'button'; add.className = 'ghostbtn sm'; add.textContent = '＋ この日を足す';
+    add.onclick = ()=>{ if(!di.value) return; if(!r.days.includes(di.value)) r.days.push(di.value); r.days.sort(); if(isLast && composerStatus==='want'){ composerStatus='reading'; $('statusToggle').querySelectorAll('.pill').forEach(p=>p.classList.toggle('active', p.dataset.status==='reading')); } renderReads(); };
+    row.appendChild(di); row.appendChild(add); box.appendChild(row);
+    if(r.done || (isLast && composerStatus==='done')){
+      const row2 = document.createElement('div'); row2.className = 'row';
+      const lb = document.createElement('span'); lb.className = 'dl'; lb.textContent = '読了日';
+      const dn = document.createElement('input'); dn.type = 'date'; dn.className = 'field'; dn.value = r.done || '';
+      dn.onchange = ()=>{ if(dn.value) r.done = dn.value; else dn.value = r.done || ''; };
+      row2.appendChild(lb); row2.appendChild(dn); box.appendChild(row2);
+    }
+    area.appendChild(box);
+  });
+  const last = composerReads[composerReads.length-1];
+  $('reReadBtn').style.display = (composerStatus==='done' && last && last.done) ? '' : 'none';
+}
+function reRead(){
+  composerReads.push({days:[todayLocal()]});
+  composerStatus = 'reading';
+  $('statusToggle').querySelectorAll('.pill').forEach(p=>p.classList.toggle('active', p.dataset.status==='reading'));
+  renderReads();
 }
 function openComposer(id, preset){
   if(!ready){ toast('読み込み中です。少し待ってからお試しください'); return; }
@@ -436,7 +541,7 @@ function openComposer(id, preset){
   $('isbnInput').value = e ? (e.isbn||'') : (p.isbn||'');
   $('titleInput').value = e ? e.title : (p.title||'');
   $('authorInput').value = e ? (e.author||'') : '';
-  $('doneInput').value = e ? (e.doneDate||'') : '';
+  composerReads = e ? readsOf(e).map(r=>Object.assign({}, r, {days:r.days.slice()})) : [];
   $('dateInput').value = e ? (e.date||todayLocal()) : todayLocal();
   $('noteInput').value = e ? (e.note||'') : '';
   $('regTime').textContent = e ? (e.ts ? '登録: '+fmtRegTime(e.ts) : '登録時刻: 記録なし') : '';
@@ -476,9 +581,16 @@ function saveBook(){
   const photo = effectivePhoto();
   const fields = {
     title, author:$('authorInput').value.trim(), status:composerStatus, isbn,
-    date:$('dateInput').value || todayLocal(), doneDate:$('doneInput').value, note:$('noteInput').value.trim(),
+    date:$('dateInput').value || todayLocal(), note:$('noteInput').value.trim(),
     cover:composerCover, photo:!!photo
   };
+  // 読んだ記録: 読了のときは、最新の記録に読了日を持たせる。読了でないときは、読了日を持たせない
+  const reads = normReads(composerReads.map(r=>Object.assign({}, r)));
+  if(composerStatus==='done'){
+    if(!reads.length) reads.push({days:[], done:todayLocal()});
+    else if(!reads[reads.length-1].done) reads[reads.length-1].done = todayLocal();
+  } else if(reads.length && reads[reads.length-1].done){ delete reads[reads.length-1].done; if(!reads[reads.length-1].days.length) reads.pop(); }
+  fields.reads = reads; fields.doneDate = composerStatus==='done' ? reads[reads.length-1].done : '';
   let id = editingId;
   if(editingId){
     const cid = findChunk(editingId); if(!cid) return;
@@ -506,6 +618,19 @@ function deleteBook(){
   chunks[cid] = chunks[cid].filter(b=>b.id!==editingId);
   const delId = editingId;
   rebuild(); persist([cid]); saveCover(delId, null); closeComposer(); render();
+}
+function toggleToday(id){   // 一覧の「今日読んだ」。読んでいる本の、最新の記録に今日を足す(もう一度押すと外す)
+  if(!ready){ toast('読み込み中です。少し待ってからお試しください'); return; }
+  const cid = findChunk(id); if(!cid) return;
+  const idx = chunks[cid].findIndex(b=>b.id===id); const b = chunks[cid][idx];
+  if(b.status!=='reading') return;
+  const reads = normReads(b.reads);
+  let last = reads[reads.length-1];
+  if(!last || last.done){ last = {days:[]}; reads.push(last); }
+  const t = todayLocal();
+  last.days = last.days.includes(t) ? last.days.filter(d=>d!==t) : last.days.concat(t).sort();
+  chunks[cid][idx] = cleanBook(Object.assign({}, b, {reads: reads.filter(r=>r.days.length||r.done)}));
+  rebuild(); persist([cid]); render();
 }
 function quickAdd(){
   if(!ready){ flash('読み込み中です。少し待ってからお試しください'); return; }
@@ -734,7 +859,7 @@ function importBackup(file){
       const id = x.id || uid(); ids.add(id);
       const img = data && data.covers && data.covers[id];
       const okImg = typeof img==='string' && img.startsWith('data:image/jpeg;base64,') && img.length < 60000;
-      add.push({ id, title:x.title.trim(), author:x.author||'', status:st, isbn:x.isbn||'', date:x.date||todayLocal(), doneDate:x.doneDate||'', note:x.note||'', ts:(typeof x.ts==='number'?x.ts:Date.now()+i), cover:x.cover||'', photo:okImg, _img:okImg?img:undefined });
+      add.push({ id, title:x.title.trim(), author:x.author||'', status:st, isbn:x.isbn||'', date:x.date||todayLocal(), doneDate:x.doneDate||'', reads:normReads(x.reads), note:x.note||'', ts:(typeof x.ts==='number'?x.ts:Date.now()+i), cover:x.cover||'', photo:okImg, _img:okImg?img:undefined });
     });
     if(!add.length){ toast('追加する本はありませんでした(すべて登録済みです)'); return; }
     const imgs = {}; add.forEach(b=>{ if(b._img) imgs[b.id] = b._img; delete b._img; });
@@ -766,6 +891,7 @@ $('cancelBtn').onclick = closeComposer;
 $('saveBtn').onclick = saveBook;
 $('deleteBtn').onclick = deleteBook;
 $('isbnBtn').onclick = isbnSearch;
+$('reReadBtn').onclick = reRead;
 $('scanBtn').onclick = startScan;
 $('scanClose').onclick = stopScan;
 $('scanPhotoBtn').onclick = ()=>$('scanFile').click();
