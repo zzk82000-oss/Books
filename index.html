@@ -96,6 +96,20 @@
   .rd .row{margin-top:6px;}
   .rd input[type=date]{padding:7px 10px;font-size:14px;}
   .rd .dl{font-size:12px;color:var(--ink-soft);white-space:nowrap;}
+  .cal{margin-top:8px;border:.5px solid var(--paper-edge);border-radius:8px;padding:8px;background:var(--paper);}
+  .calhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:14px;font-weight:700;}
+  .calhead button{border:none;background:none;color:var(--ink);font-size:18px;cursor:pointer;padding:4px 12px;font-family:inherit;}
+  .calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;}
+  .calgrid .wd{font-size:11px;color:var(--ink-soft);text-align:center;padding:2px 0;}
+  .calgrid .wd:first-child,.calgrid .sun{color:var(--hanko);}
+  .calgrid .wd:last-child,.calgrid .sat{color:#3A6090;}
+  .calgrid button{aspect-ratio:1;border:.5px solid transparent;background:var(--field);border-radius:50%;font-size:13px;color:var(--ink);cursor:pointer;font-family:inherit;padding:0;position:relative;}
+  .calgrid button.sun{color:var(--hanko);} .calgrid button.sat{color:#3A6090;}
+  .calgrid button.today{border-color:var(--green);}
+  .calgrid button.on{background:var(--green);color:var(--btn-text);border-color:var(--green);}
+  .calgrid button.dn::after{content:'';position:absolute;left:50%;bottom:3px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--hanko);}
+  .calgrid button:disabled{opacity:.3;cursor:default;}
+  .calnote{font-size:11px;color:var(--ink-soft);margin-top:6px;}
   .todaybtn{margin-top:10px;border:.5px solid var(--green);background:none;color:var(--green-ink);font-size:13px;padding:5px 12px;border-radius:16px;cursor:pointer;font-family:inherit;}
   .todaybtn.on{background:var(--green);color:var(--btn-text);}
   .ccover{display:flex;gap:12px;align-items:center;margin-top:4px;}
@@ -474,6 +488,43 @@ function render(){
 
 /* ---------- 入力画面 ---------- */
 let composerReads = [];
+let calState = { idx:null, y:0, m:0 };   // 開いているカレンダー(何回目の記録か・表示中の年月)
+function pad(n){ return String(n).padStart(2,'0'); }
+// カレンダー: 日付をタップすると、読んだ日として記録される(もう一度タップで外す)。今日より先の日は選べない
+function buildCalendar(r, isLast){
+  const wrap = document.createElement('div'); wrap.className = 'cal';
+  const head = document.createElement('div'); head.className = 'calhead';
+  const prev = document.createElement('button'); prev.type = 'button'; prev.textContent = '◀'; prev.setAttribute('aria-label','前の月');
+  const next = document.createElement('button'); next.type = 'button'; next.textContent = '▶'; next.setAttribute('aria-label','次の月');
+  const ttl = document.createElement('span'); ttl.textContent = calState.y+'年'+(calState.m+1)+'月';
+  prev.onclick = ()=>{ calState.m--; if(calState.m<0){ calState.m=11; calState.y--; } renderReads(); };
+  next.onclick = ()=>{ calState.m++; if(calState.m>11){ calState.m=0; calState.y++; } renderReads(); };
+  head.appendChild(prev); head.appendChild(ttl); head.appendChild(next); wrap.appendChild(head);
+  const grid = document.createElement('div'); grid.className = 'calgrid';
+  WD.forEach(w=>{ const d = document.createElement('div'); d.className = 'wd'; d.textContent = w; grid.appendChild(d); });
+  const first = new Date(calState.y, calState.m, 1).getDay();
+  const dim = new Date(calState.y, calState.m+1, 0).getDate();
+  for(let k=0;k<first;k++) grid.appendChild(document.createElement('div'));
+  const today = todayLocal();
+  for(let day=1; day<=dim; day++){
+    const ds = calState.y+'-'+pad(calState.m+1)+'-'+pad(day);
+    const wd = (first+day-1)%7;
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = day; b.dataset.date = ds;
+    b.className = (wd===0?'sun ':wd===6?'sat ':'')+(r.days.includes(ds)?'on ':'')+(ds===today?'today ':'')+(r.done===ds?'dn':'');
+    if(ds>today) b.disabled = true;
+    b.setAttribute('aria-pressed', r.days.includes(ds) ? 'true' : 'false');
+    b.onclick = ()=>{
+      if(r.days.includes(ds)) r.days = r.days.filter(x=>x!==ds); else { r.days.push(ds); r.days.sort(); }
+      if(isLast && composerStatus==='want' && r.days.length){ composerStatus = 'reading'; $('statusToggle').querySelectorAll('.pill').forEach(p=>p.classList.toggle('active', p.dataset.status==='reading')); }
+      renderReads();
+    };
+    grid.appendChild(b);
+  }
+  wrap.appendChild(grid);
+  const note = document.createElement('div'); note.className = 'calnote'; note.textContent = '読んだ日をタップ(もう一度タップで外れます)。緑 = 読んだ日 / 赤い点 = 読了日';
+  wrap.appendChild(note);
+  return wrap;
+}
 function setComposerStatus(s){
   composerStatus = s;
   $('statusToggle').querySelectorAll('.pill').forEach(p=>p.classList.toggle('active', p.dataset.status===s));
@@ -490,7 +541,7 @@ function renderReads(){
   if(!n){
     const p=document.createElement('div'); p.className='msg'; p.textContent='まだ記録はありません'; area.appendChild(p);
     const st=document.createElement('button'); st.type='button'; st.className='ghostbtn sm'; st.textContent='＋ 読んだ日を記録する';
-    st.onclick=()=>{ composerReads.push({days:[]}); renderReads(); };
+    st.onclick=()=>{ composerReads.push({days:[]}); const t=todayLocal().split('-'); calState = { idx:composerReads.length-1, y:parseInt(t[0],10), m:parseInt(t[1],10)-1 }; renderReads(); };
     area.appendChild(st);
   }
   composerReads.forEach((r,i)=>{
@@ -499,7 +550,7 @@ function renderReads(){
     const h = document.createElement('div'); h.className = 'rdh';
     h.innerHTML = '<span>'+(i+1)+'回目</span><span class="spacer"></span>';
     const del = document.createElement('button'); del.className = 'danger'; del.type = 'button'; del.style.padding = '0'; del.textContent = 'この記録を削除';
-    del.onclick = ()=>{ if(confirm((i+1)+'回目の記録を削除しますか?')){ composerReads.splice(i,1); if(composerStatus==='done' && !composerReads.length) composerStatus='reading'; setComposerStatus(composerStatus); } };
+    del.onclick = ()=>{ if(confirm((i+1)+'回目の記録を削除しますか?')){ calState.idx = null; composerReads.splice(i,1); if(composerStatus==='done' && !composerReads.length) composerStatus='reading'; setComposerStatus(composerStatus); } };
     h.appendChild(del); box.appendChild(h);
     const chips = document.createElement('div'); chips.className = 'chips';
     r.days.forEach(d=>{
@@ -509,11 +560,16 @@ function renderReads(){
       c.appendChild(x); chips.appendChild(c);
     });
     box.appendChild(chips);
-    const row = document.createElement('div'); row.className = 'row';
-    const di = document.createElement('input'); di.type = 'date'; di.className = 'field'; di.value = todayLocal();
-    const add = document.createElement('button'); add.type = 'button'; add.className = 'ghostbtn sm'; add.textContent = '＋ この日を足す';
-    add.onclick = ()=>{ if(!di.value) return; if(!r.days.includes(di.value)) r.days.push(di.value); r.days.sort(); if(isLast && composerStatus==='want'){ composerStatus='reading'; $('statusToggle').querySelectorAll('.pill').forEach(p=>p.classList.toggle('active', p.dataset.status==='reading')); } renderReads(); };
-    row.appendChild(di); row.appendChild(add); box.appendChild(row);
+    const cb = document.createElement('button'); cb.type = 'button'; cb.className = 'ghostbtn sm';
+    const open = calState.idx===i;
+    cb.textContent = open ? '📅 カレンダーを閉じる' : '📅 カレンダーで読んだ日を選ぶ';
+    cb.onclick = ()=>{
+      if(open){ calState.idx = null; }
+      else { const base = (r.days[r.days.length-1] || todayLocal()).split('-'); calState = { idx:i, y:parseInt(base[0],10), m:parseInt(base[1],10)-1 }; }
+      renderReads();
+    };
+    box.appendChild(cb);
+    if(open) box.appendChild(buildCalendar(r, isLast));
     if(r.done || (isLast && composerStatus==='done')){
       const row2 = document.createElement('div'); row2.className = 'row';
       const lb = document.createElement('span'); lb.className = 'dl'; lb.textContent = '読了日';
@@ -541,6 +597,7 @@ function openComposer(id, preset){
   $('isbnInput').value = e ? (e.isbn||'') : (p.isbn||'');
   $('titleInput').value = e ? e.title : (p.title||'');
   $('authorInput').value = e ? (e.author||'') : '';
+  calState = { idx:null, y:0, m:0 };
   composerReads = e ? readsOf(e).map(r=>Object.assign({}, r, {days:r.days.slice()})) : [];
   $('dateInput').value = e ? (e.date||todayLocal()) : todayLocal();
   $('noteInput').value = e ? (e.note||'') : '';
